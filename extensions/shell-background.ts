@@ -585,6 +585,7 @@ export default function shellBackground(pi: ExtensionAPI) {
     });
 
     if (params.background) {
+      spawned.unref();
       scheduleDelivery(job, settle);
       const r = backgroundedResult({
         id: job.id,
@@ -645,6 +646,7 @@ export default function shellBackground(pi: ExtensionAPI) {
       }
 
       if (outcome === "auto") {
+        spawned.unref();
         scheduleDelivery(job, settle);
         // A timeout the caller set still applies once the command is in the
         // background: schedule the kill for the time it has left so the deadline

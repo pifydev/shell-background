@@ -14,6 +14,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { ChildProcess } from "node:child_process";
 import { mkdtempSync, mkdirSync, rmSync, readFileSync, existsSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -93,6 +94,92 @@ async function waitFor(pred: () => boolean | Promise<boolean>, timeoutMs: number
     await sleep(25);
   }
 }
+
+/** Record only child-process unrefs, so lifecycle tests can identify the shell pid. */
+function trackChildUnrefs(): { pids: number[]; restore: () => void } {
+  const pids: number[] = [];
+  const original = ChildProcess.prototype.unref;
+  ChildProcess.prototype.unref = function () {
+    if (this.pid !== undefined) pids.push(this.pid);
+    return original.call(this);
+  };
+  return { pids, restore: () => (ChildProcess.prototype.unref = original) };
+}
+
+function sidecarPid(regDir: string, jobId: string): number {
+  const job = JSON.parse(readFileSync(join(regDir, `${jobId}.json`), "utf8")) as { pid?: number };
+  assert.equal(typeof job.pid, "number", `${jobId} has a child pid`);
+  return job.pid!;
+}
+
+test("foreground shell children stay referenced; explicit and permitted auto-background unref them", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "sbg-ref-lifecycle-"));
+  const { id: sid, regDir } = uniqueSession();
+  const previousMs = process.env.PIFY_SHELL_BG_MS;
+  process.env.PIFY_SHELL_BG_MS = "200";
+  const h = harness();
+  const headless = makeCtx(cwd, false, sid);
+  const interactive = makeCtx(cwd, true, sid);
+  const tracked = trackChildUnrefs();
+  try {
+    shellBackground(h.pi);
+    await h.handlers.get("session_start")!({ type: "session_start", reason: "startup" }, headless);
+    const bash = h.tools.get("bash")!;
+
+    // Headless runs cannot auto-background, so the shell must remain referenced
+    // while runBash awaits the actual process result.
+    const foreground = await bash.execute("fg", { command: "sleep 1" }, undefined, undefined, headless);
+    const foregroundId = String(foreground.details.id);
+    assert.equal(foreground.details.background, false);
+    assert.equal(foreground.details.status, "done");
+    assert.equal(tracked.pids.includes(sidecarPid(regDir, foregroundId)), false, "foreground child was not unref'ed");
+
+    const explicit = await bash.execute("bg", { command: "sleep 3", background: true }, undefined, undefined, interactive);
+    const explicitId = String(explicit.details.id);
+    assert.equal(explicit.details.background, true);
+    assert.ok(tracked.pids.includes(sidecarPid(regDir, explicitId)), "explicit background child was unref'ed");
+
+    const automatic = await bash.execute("auto", { command: "sleep 3" }, undefined, undefined, interactive);
+    const automaticId = String(automatic.details.id);
+    assert.equal(automatic.details.background, true);
+    assert.equal(automatic.details.auto, true);
+    assert.ok(tracked.pids.includes(sidecarPid(regDir, automaticId)), "permitted auto-background child was unref'ed");
+  } finally {
+    tracked.restore();
+    await teardown(h, headless);
+    await rmDir(cwd);
+    await rmDir(regDir);
+    if (previousMs === undefined) delete process.env.PIFY_SHELL_BG_MS;
+    else process.env.PIFY_SHELL_BG_MS = previousMs;
+  }
+});
+
+test("aborting a foreground command kills the still-referenced child", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "sbg-ref-abort-"));
+  const { id: sid, regDir } = uniqueSession();
+  const h = harness();
+  const ctx = makeCtx(cwd, false, sid);
+  const tracked = trackChildUnrefs();
+  try {
+    shellBackground(h.pi);
+    await h.handlers.get("session_start")!({ type: "session_start", reason: "startup" }, ctx);
+    const controller = new AbortController();
+    const pending = h.tools.get("bash")!.execute("cancel", { command: "sleep 30" }, controller.signal, undefined, ctx);
+    await waitFor(() => existsSync(join(regDir, "bg-1.json")), 3000);
+    const pid = sidecarPid(regDir, "bg-1");
+    assert.equal(tracked.pids.includes(pid), false, "foreground child is still referenced before abort");
+
+    controller.abort();
+    const result = await pending;
+    assert.equal(result.details.status, "killed");
+    assert.equal(tracked.pids.includes(pid), false, "aborting did not unref the foreground child");
+  } finally {
+    tracked.restore();
+    await teardown(h, ctx);
+    await rmDir(cwd);
+    await rmDir(regDir);
+  }
+});
 
 /** A unique, filesystem-safe session id so each test gets its own registry dir. */
 function uniqueSession(): { id: string; regDir: string } {
@@ -217,6 +304,7 @@ test("maxBackground: over the cap a long foreground command stays in the foregro
   process.env.PIFY_SHELL_BG_MS = "200";
   const h = harness();
   const ctx = makeCtx(cwd, true, sid);
+  const tracked = trackChildUnrefs();
   try {
     mkdirSync(join(cwd, ".pi"), { recursive: true });
     writeFileSync(join(cwd, ".pi", "shell-background.json"), JSON.stringify({ maxBackground: 1 }));
@@ -233,7 +321,9 @@ test("maxBackground: over the cap a long foreground command stays in the foregro
     assert.equal(res.details.background, false, "not backgrounded");
     assert.equal(res.details.status, "done");
     assert.match(String(res.content[0].text), /kept in the foreground/);
+    assert.equal(tracked.pids.includes(sidecarPid(regDir, String(res.details.id))), false, "capped foreground child stays referenced");
   } finally {
+    tracked.restore();
     await teardown(h, ctx);
     await rmDir(cwd);
     await rmDir(regDir);

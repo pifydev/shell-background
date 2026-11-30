@@ -15,8 +15,9 @@
  * handle (a Windows daemonized grandchild that never closes it) still releases.
  *
  * `detached` (POSIX) makes the child a process-group leader so its whole tree
- * can be signalled (see kill.ts); `unref` keeps a running job from holding the
- * host's event loop open. The job lives as long as the session does — it is
+ * can be signalled (see kill.ts); background jobs are unref'ed only once moved
+ * out of the foreground so they do not hold the host's event loop open. The
+ * job lives as long as the session does — it is
  * killed on shutdown, not orphaned — so pipes owned by the parent are the right
  * model. Zero dependencies: node:child_process + node:fs.
  */
@@ -27,6 +28,8 @@ export interface Spawned {
   pid: number | null;
   /** Resolves once, when the process exits (after its output has drained) or fails to start. */
   exit: Promise<{ code: number | null; signal: NodeJS.Signals | null }>;
+  /** Release the child process's event-loop reference after it becomes a background job. */
+  unref(): void;
 }
 
 const DRAIN_GRACE_MS = 150;
@@ -62,7 +65,7 @@ export function spawnToFile(
     });
   } catch {
     out.end();
-    return { pid: null, exit: Promise.resolve({ code: null, signal: null }) };
+    return { pid: null, exit: Promise.resolve({ code: null, signal: null }), unref: () => {} };
   }
 
   const pump = (s: NodeJS.ReadableStream | null) => {
@@ -138,6 +141,5 @@ export function spawnToFile(
     });
   });
 
-  child.unref();
-  return { pid: child.pid ?? null, exit };
+  return { pid: child.pid ?? null, exit, unref: () => child.unref() };
 }

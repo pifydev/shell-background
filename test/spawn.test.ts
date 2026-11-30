@@ -31,6 +31,19 @@ test("spawnToFile writes output to the log and resolves the exit code", async ()
   }
 });
 
+test("spawnToFile exposes a safe unref handle when the shell cannot start", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sbg-spawn-error-"));
+  try {
+    const shell = join(dir, process.platform === "win32" ? "missing-shell.exe" : "missing-shell");
+    const s = spawnToFile(shell, [], "", dir, process.env, join(dir, "l.log"));
+    assert.doesNotThrow(() => s.unref());
+    const result = await s.exit;
+    assert.equal(result.code, null, "a failed launch settles without a normal exit code");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a long command keeps running until the tree is killed", async () => {
   const dir = mkdtempSync(join(tmpdir(), "sbg-kill-"));
   try {
