@@ -44,6 +44,15 @@ test("maxBackground defaults to 8 and clamps to 1–64", () => {
   assert.equal(resolveSettings({ maxBackground: 1000 }, {}).settings.maxBackground, 64);
 });
 
+test("maxWaitSec defaults to 300 and clamps to 1–300", () => {
+  assert.equal(resolveSettings(undefined, {}).settings.maxWaitSec, 300);
+  assert.equal(resolveSettings({ maxWaitSec: 15 }, {}).settings.maxWaitSec, 15);
+  const low = resolveSettings({ maxWaitSec: 0 }, {});
+  assert.equal(low.settings.maxWaitSec, 1);
+  assert.ok(low.warnings.some((w) => w.includes("maxWaitSec")));
+  assert.equal(resolveSettings({ maxWaitSec: 5000 }, {}).settings.maxWaitSec, 300);
+});
+
 test("unknown keys warn and are ignored", () => {
   const { warnings } = resolveSettings({ nope: 1 }, {});
   assert.ok(warnings.some((w) => w.includes('unknown setting "nope"')));

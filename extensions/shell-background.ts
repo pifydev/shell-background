@@ -765,11 +765,11 @@ export default function shellBackground(pi: ExtensionAPI) {
     label: "Background shell status",
     promptSnippet: "Check or collect a backgrounded command",
     description:
-      "Report a background command by id (its status and output tail), or list all this session's background commands when given no id. Pass wait (seconds, 0–300) to block until a still-running command finishes or the wait elapses — useful in a headless run where nothing is delivered after the turn. Finished results survive until the session ends.",
+      "Report a background command by id (its status and output tail), or list all this session's background commands when given no id. Pass wait (seconds, 0–maxWaitSec, default 300) to block until a still-running command finishes or the wait elapses — useful in a headless run where nothing is delivered after the turn. Finished results survive until the session ends.",
     parameters: Type.Object({
       id: Type.Optional(Type.String({ description: "Job id, e.g. bg-1. Omit to list all." })),
       wait: Type.Optional(
-        Type.Number({ description: "Seconds to block while the command is still running (clamped 0–300). Default 0 — return immediately." }),
+        Type.Number({ description: "Seconds to block while the command is still running (clamped 0–maxWaitSec, default 300). Default 0 — return immediately." }),
       ),
     }),
     async execute(_id: string, params: { id?: string; wait?: number }, sig?: AbortSignal): Promise<ToolResult> {
@@ -785,7 +785,7 @@ export default function shellBackground(pi: ExtensionAPI) {
       // in-memory promise) so it works for adopted jobs too — those have no
       // settle closure; their status is flipped by the adoption poller / a
       // sibling instance persisting the sidecar. Cheap: status mutates in place.
-      const waitSec = Number.isFinite(params.wait) ? Math.min(300, Math.max(0, Math.floor(params.wait as number))) : 0;
+      const waitSec = Number.isFinite(params.wait) ? Math.min(settings.maxWaitSec, Math.max(0, Math.floor(params.wait as number))) : 0;
       if (waitSec > 0 && job.status === "running") {
         const deadline = Date.now() + waitSec * 1000;
         waiters.set(job.id, (waiters.get(job.id) ?? 0) + 1);

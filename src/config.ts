@@ -36,6 +36,12 @@ export interface ShellBgSettings {
    * nothing is injected and the agent is not woken.
    */
   deliverResults: boolean;
+  /**
+   * Upper bound (seconds) for a single shell_status `wait`; the model can
+   * call shell_status again to keep waiting. The default preserves the
+   * previously hardcoded 300s ceiling.
+   */
+  maxWaitSec: number;
 }
 
 export const DEFAULT_SETTINGS: ShellBgSettings = {
@@ -44,6 +50,7 @@ export const DEFAULT_SETTINGS: ShellBgSettings = {
   tailLines: 200,
   maxBackground: 8,
   deliverResults: true,
+  maxWaitSec: 300,
 };
 
 type NumericKey = Exclude<keyof ShellBgSettings, "deliverResults">;
@@ -55,6 +62,7 @@ const LIMITS: Record<NumericKey, { min: number; max: number }> = {
   tailBytes: { min: 1024, max: 4 * 1024 * 1024 },
   tailLines: { min: 0, max: 5000 },
   maxBackground: { min: 1, max: 64 },
+  maxWaitSec: { min: 1, max: 300 },
 };
 
 export function resolveSettings(
