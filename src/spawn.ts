@@ -29,13 +29,26 @@ export interface Spawned {
   exit: Promise<{ code: number | null; signal: NodeJS.Signals | null }>;
 }
 
+/** The shell to start and how the command reaches it. */
+export interface ShellLaunch {
+  shell: string;
+  args: readonly string[];
+  /**
+   * When set, the command is passed in this environment variable instead of
+   * after `args`. pi 1.8 does this for Git Bash and other Cygwin-based bash on
+   * Windows, whose runtime cuts a quoted argument at about 8 KB and splits an
+   * unquoted one at newlines; `args` then hold a runner that reads the variable
+   * and fails when it is missing.
+   */
+  commandEnvVar?: string;
+}
+
 const DRAIN_GRACE_MS = 150;
 /** Upper bound on waiting for the log to reach the disk, should the stream never report back. */
 const FLUSH_TIMEOUT_MS = 2000;
 
 export function spawnToFile(
-  shell: string,
-  shellArgs: readonly string[],
+  launch: ShellLaunch,
   command: string,
   cwd: string,
   env: NodeJS.ProcessEnv,
@@ -53,9 +66,10 @@ export function spawnToFile(
 
   let child;
   try {
-    child = spawn(shell, [...shellArgs, command], {
+    const envVar = launch.commandEnvVar;
+    child = spawn(launch.shell, envVar === undefined ? [...launch.args, command] : [...launch.args], {
       cwd,
-      env,
+      env: envVar === undefined ? env : { ...env, [envVar]: command },
       detached: process.platform !== "win32",
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,

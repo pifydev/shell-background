@@ -30,6 +30,7 @@ import {
   createBashToolDefinition,
   getAgentDir,
   getShellConfig,
+  SHELL_COMMAND_ENV_VAR,
   type ExtensionAPI,
   type ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
@@ -48,7 +49,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, readdirSync, statSync, rmSync } from "node:fs";
 
 import { JobRegistry, isAlive } from "../src/registry.ts";
-import { spawnToFile } from "../src/spawn.ts";
+import { spawnToFile, type ShellLaunch } from "../src/spawn.ts";
 import { killTree } from "../src/kill.ts";
 import { readTail } from "../src/tail.ts";
 import { buildEnv } from "../src/env.ts";
@@ -196,13 +197,14 @@ export default function shellBackground(pi: ExtensionAPI) {
     return parsed.warnings;
   }
 
-  /** Shell + args, reusing pi's resolution; command rides in argv (not stdin). */
-  function shellArgv(): { shell: string; args: string[] } {
+  /** Shell, args and command transport, reusing pi's resolution; the command never rides on stdin. */
+  function shellLaunch(): ShellLaunch {
     const cfg = getShellConfig();
     // Our stdio has stdin ignored, so a stdin command transport (legacy WSL)
     // cannot receive the command — fall back to -c, which every bash accepts.
-    const args = cfg.commandTransport === "stdin" ? ["-c"] : [...cfg.args];
-    return { shell: cfg.shell, args };
+    if (cfg.commandTransport === "stdin") return { shell: cfg.shell, args: ["-c"] };
+    if (cfg.commandTransport === "env") return { shell: cfg.shell, args: cfg.args, commandEnvVar: SHELL_COMMAND_ENV_VAR };
+    return { shell: cfg.shell, args: cfg.args };
   }
 
   function stopWidgetTimer(): void {
@@ -551,11 +553,9 @@ export default function shellBackground(pi: ExtensionAPI) {
     }
 
     const job = registry.create(command, ctx.cwd);
-    const { shell, args } = shellArgv();
-
     let spawned;
     try {
-      spawned = spawnToFile(shell, args, command, ctx.cwd, buildEnv(ctx, join(getAgentDir(), "bin")), job.logPath);
+      spawned = spawnToFile(shellLaunch(), command, ctx.cwd, buildEnv(ctx, join(getAgentDir(), "bin")), job.logPath);
     } catch (err) {
       job.status = "failed";
       job.endedAt = Date.now();
