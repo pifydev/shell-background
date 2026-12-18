@@ -723,8 +723,8 @@ export default function shellBackground(pi: ExtensionAPI) {
     const backgroundLine = !hasUI
       ? `This is a headless run: commands run to completion unless you pass background:true, which returns an id immediately. Nothing is delivered after your turn, so collect a backgrounded command within the same turn with shell_status {id, wait: N} (it blocks until the command finishes or the wait elapses).`
       : autoMs === 0
-        ? `Commands run to completion; pass background:true for anything long-running (a server, build, or watcher) to get an id back immediately, then collect or check it with shell_status.`
-        : `A command still running after ${Math.round(autoMs / 1000)}s is moved to the background and its result is delivered when it finishes; pass background:true to background a long task (a server, build, or watcher) immediately. Collect or check with shell_status.`;
+        ? `Commands run to completion; pass background:true for anything long-running (a server, build, or watcher) to get an id back immediately. Its result is delivered into the conversation automatically when it finishes — do not poll or block on it with shell_status: carry on with other work or end the turn, and the result arrives on its own. shell_status without wait is only for when you need its output now.`
+        : `A command still running after ${Math.round(autoMs / 1000)}s is moved to the background and its result is delivered into the conversation automatically when it finishes, waking you if you are idle; pass background:true to background a long task (a server, build, or watcher) immediately. Do not poll or block on a backgrounded command with shell_status: carry on with other work or end the turn, and the result arrives on its own. shell_status without wait is only for when you need its output now.`;
     const guidelines = [
       ...(Array.isArray((original as { promptGuidelines?: unknown }).promptGuidelines)
         ? ((original as { promptGuidelines?: string[] }).promptGuidelines as string[])
@@ -767,11 +767,14 @@ export default function shellBackground(pi: ExtensionAPI) {
     label: "Background shell status",
     promptSnippet: "Check or collect a backgrounded command",
     description:
-      "Report a background command by id (its status and output tail), or list all this session's background commands when given no id. Pass wait (seconds, 0–maxWaitSec, default 300) to block until a still-running command finishes or the wait elapses — useful in a headless run where nothing is delivered after the turn. Finished results survive until the session ends.",
+      "Report a background command by id (its status and output tail), or list all this session's background commands when given no id. In an interactive session a finished job's result is delivered into the conversation automatically, so do not block on a running job here; call this without wait only when you need its output now. Pass wait (seconds, 0–maxWaitSec, default 300) to block until a still-running command finishes or the wait elapses — for a headless run, where nothing is delivered after the turn, or when the result is genuinely needed inside this turn. Finished results survive until the session ends.",
+    promptGuidelines: [
+      "Do not poll a running background job with shell_status {wait}: in an interactive session its result is delivered into the conversation automatically when it finishes (waking you if you are idle), so carry on with other work or end the turn instead. shell_status {wait} is for a headless run — where nothing is delivered after the turn — or when the result is genuinely needed inside this turn.",
+    ],
     parameters: Type.Object({
       id: Type.Optional(Type.String({ description: "Job id, e.g. bg-1. Omit to list all." })),
       wait: Type.Optional(
-        Type.Number({ description: "Seconds to block while the command is still running (clamped 0–maxWaitSec, default 300). Default 0 — return immediately." }),
+        Type.Number({ description: "Seconds to block while the command is still running (clamped 0–maxWaitSec, default 300). Default 0 — return immediately. Avoid in an interactive session: the result is delivered automatically when the job finishes; this is for a headless run or when you need the result inside this turn." }),
       ),
     }),
     async execute(_id: string, params: { id?: string; wait?: number }, sig?: AbortSignal): Promise<ToolResult> {

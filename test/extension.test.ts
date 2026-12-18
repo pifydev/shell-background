@@ -518,6 +518,68 @@ test("with auto-background disabled the guideline does not say 'after 0s' (findi
   }
 });
 
+test("the interactive bash guideline tells the model not to poll (results are delivered automatically)", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "sbg-nopoll-"));
+  const { id: sid, regDir } = uniqueSession();
+  const h = harness();
+  const ctx = makeCtx(cwd, true, sid); // interactive: results are delivered into the conversation
+  try {
+    shellBackground(h.pi);
+    await h.handlers.get("session_start")!({ type: "session_start", reason: "startup" }, ctx);
+    const bash = h.tools.get("bash")! as unknown as { promptGuidelines: string[] };
+    const last = bash.promptGuidelines.at(-1) ?? "";
+    assert.match(last, /delivered into the conversation automatically/i, "it promises automatic delivery");
+    assert.match(last, /do not poll/i, "it forbids polling with shell_status");
+    assert.match(last, /without wait/i, "it scopes shell_status to needing the output now");
+  } finally {
+    const sd = h.handlers.get("session_shutdown");
+    if (sd) await sd({ type: "session_shutdown", reason: "quit" }, ctx);
+    await rmDir(cwd);
+    await rmDir(regDir);
+  }
+});
+
+test("with auto-background disabled the interactive guideline still forbids polling", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "sbg-nopoll0-"));
+  const { id: sid, regDir } = uniqueSession();
+  const prevMs = process.env.PIFY_SHELL_BG_MS;
+  process.env.PIFY_SHELL_BG_MS = "0"; // auto-background disabled, explicit background:true still delivers
+  const h = harness();
+  const ctx = makeCtx(cwd, true, sid);
+  try {
+    shellBackground(h.pi);
+    await h.handlers.get("session_start")!({ type: "session_start", reason: "startup" }, ctx);
+    const bash = h.tools.get("bash")! as unknown as { promptGuidelines: string[] };
+    const last = bash.promptGuidelines.at(-1) ?? "";
+    assert.match(last, /do not poll/i, "an explicit background job is delivered too");
+    assert.match(last, /delivered into the conversation automatically/i);
+    assert.doesNotMatch(last, /moved to the background/i, "and it does not promise auto-background");
+  } finally {
+    const sd = h.handlers.get("session_shutdown");
+    if (sd) await sd({ type: "session_shutdown", reason: "quit" }, ctx);
+    await rmDir(cwd);
+    await rmDir(regDir);
+    if (prevMs === undefined) delete process.env.PIFY_SHELL_BG_MS;
+    else process.env.PIFY_SHELL_BG_MS = prevMs;
+  }
+});
+
+test("shell_status carries a do-not-poll rule bullet and a headless-scoped wait", () => {
+  const h = harness();
+  shellBackground(h.pi); // shell_status registers at load time, before any session_start
+  const status = h.tools.get("shell_status")! as unknown as {
+    description: string;
+    promptGuidelines?: string[];
+    parameters: { properties: { wait: { description: string } } };
+  };
+  const bullets = (status.promptGuidelines ?? []).join(" ");
+  assert.match(bullets, /do not poll/i, "the rule bullet forbids polling");
+  assert.match(bullets, /shell_status/, "the bullet names its own tool");
+  assert.match(bullets, /headless/i, "the wait exception is scoped to headless runs");
+  assert.match(status.description, /do not block on a running job/i);
+  assert.match(status.parameters.properties.wait.description, /headless/i, "the wait param says it is for headless runs");
+});
+
 test("shell_status wait blocks until a running job finishes (finding f075)", async () => {
   const cwd = mkdtempSync(join(tmpdir(), "sbg-wait-"));
   const { id: sid, regDir } = uniqueSession();

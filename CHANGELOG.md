@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.8.1] - 2026-12-18 (local build — not published to npm)
+
+- The prompt text no longer invites polling. Models that ran a command and
+  then sat on `shell_status {wait}` defeated the async design: in an
+  interactive session a finished job's result is delivered into the
+  conversation automatically (waking the agent if idle), so every blocking
+  wait burns a turn and delays the result. The bash guideline now says
+  "do not poll or block on it with shell_status — carry on with other work
+  or end the turn", and scopes `shell_status` (without `wait`) to needing
+  the output now. `shell_status` gains a `<rules>` bullet with the same
+  instruction, its description and `wait` parameter say blocking is for a
+  headless run or a genuine in-turn need. The headless guideline is
+  unchanged: under `pi -p` nothing is delivered after the turn, so
+  in-turn collection with `wait` remains the correct pattern there.
+
 ## [0.8.0] - 2026-12-15
 
 - Works again on Windows with Git Bash under pi 1.8+: pi now passes the command
